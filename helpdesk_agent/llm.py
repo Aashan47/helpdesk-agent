@@ -15,9 +15,11 @@ import time
 import urllib.error
 import urllib.request
 
-_MODEL = os.environ.get("HDA_MODEL", "gemini-2.5-flash")
-_ENDPOINT = ("https://generativelanguage.googleapis.com/v1beta/models/"
-             "{model}:generateContent?key={key}")
+from . import aiguard
+
+# Free Gemini tier since 2026-12-02: Flash-Lite (15 RPM / 500 RPD free) behind the guard in aiguard.py.
+_MODEL = os.environ.get("HDA_MODEL", "gemini-3.5-flash-lite")
+_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
 def _key() -> str:
@@ -47,15 +49,20 @@ def _describe(exc: BaseException) -> str:
 
 
 def _generate(prompt: str, max_tokens: int = 256, temperature: float = 0.0) -> str:
-    url = _ENDPOINT.format(model=_MODEL, key=_key())
+    url = _ENDPOINT.format(model=_MODEL)
     gen = {"maxOutputTokens": max_tokens, "temperature": temperature}
     if "flash" in _MODEL:
         gen["thinkingConfig"] = {"thinkingBudget": 0}
     body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen}
+    # The key travels in a header, never in the URL (URLs end up in logs).
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    last = None
-    for attempt in range(3):   # retry transient errors / rate limits; worst case ~1.5 min
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": _key()})
+    last: BaseException | None = None
+    for attempt in range(2):   # the guard's rules: one retry for 5xx/network only, never a loop
+        try:
+            aiguard.acquire(_MODEL)
+        except aiguard.Unavailable as exc:
+            raise LLMError(str(exc)) from None
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.load(resp)
@@ -64,12 +71,19 @@ def _generate(prompt: str, max_tokens: int = 256, temperature: float = 0.0) -> s
                            for p in (cand.get("content", {}) or {}).get("parts", []))
         except urllib.error.HTTPError as exc:
             last = exc
-            if exc.code in (400, 401, 403, 404):
-                break                      # not transient: don't burn 20s retrying
-            time.sleep(1.5 * (attempt + 1))
+            try:
+                err_body = exc.read().decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                err_body = ""
+            if aiguard.after_error(_MODEL, exc.code, err_body) != "server":
+                break
         except (urllib.error.URLError, TimeoutError) as exc:
             last = exc
-            time.sleep(1.5 * (attempt + 1))
+            aiguard.after_error(_MODEL, None)
+        if attempt == 0:
+            time.sleep(2)
+        else:
+            aiguard.block(_MODEL, aiguard._now() + 600, "5xx/network after a retry")
     raise LLMError(_describe(last) if last else "generation failed")
 
 

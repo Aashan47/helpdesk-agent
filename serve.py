@@ -47,7 +47,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from helpdesk_agent import agent as agent_mod
-from helpdesk_agent import corpus, guards, kb, llm, trace
+from helpdesk_agent import aiguard, corpus, guards, kb, llm, trace
 from helpdesk_agent.inbox import Inbox, TransitionError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -387,6 +387,9 @@ class Handler(BaseHTTPRequestHandler):
             t = _INBOX.get(tid)
         except KeyError:
             raise HttpError(404, "no such ticket") from None
+        ok, why = aiguard.headroom(llm._MODEL)      # free Gemini tier: refuse up front, not halfway
+        if not ok:
+            raise HttpError(429, why)
         try:
             _INBOX.set_status(tid, "handling")
         except TransitionError as exc:
