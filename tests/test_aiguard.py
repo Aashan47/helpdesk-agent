@@ -69,6 +69,12 @@ class GuardTest(unittest.TestCase):
         self.assertNotIn("key=", calls[0].full_url)
         self.assertEqual(calls[0].get_header("X-goog-api-key"), "test-key")
 
+    def test_no_thinking_budget_for_gemini_3(self):
+        calls = self.urlopen(ok_resp())
+        llm.complete("q")
+        body = json.loads(calls[0].data)
+        self.assertNotIn("thinkingConfig", body["generationConfig"])
+
     def test_paces_below_the_per_minute_limit(self):
         self.urlopen()
         for _ in range(7):

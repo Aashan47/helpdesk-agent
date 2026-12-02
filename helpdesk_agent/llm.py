@@ -51,7 +51,7 @@ def _describe(exc: BaseException) -> str:
 def _generate(prompt: str, max_tokens: int = 256, temperature: float = 0.0) -> str:
     url = _ENDPOINT.format(model=_MODEL)
     gen = {"maxOutputTokens": max_tokens, "temperature": temperature}
-    if "flash" in _MODEL:
+    if "2.5-flash" in _MODEL:   # Gemini 3 models reject thinkingBudget (HTTP 400)
         gen["thinkingConfig"] = {"thinkingBudget": 0}
     body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen}
     # The key travels in a header, never in the URL (URLs end up in logs).
