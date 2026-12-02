@@ -546,6 +546,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ticket": t, "session": _INBOX.counts()})
         elif path in ("/ticket", "/ask", "/compare"):
             self._limited()
+            ok, why = aiguard.headroom(llm._MODEL, 1 if path == "/compare" else aiguard.CALLS_PER_TICKET)
+            if not ok:
+                raise HttpError(429, why)
             if not _GATE.acquire():
                 raise HttpError(429, "the agent is busy; try again shortly")
             try:
